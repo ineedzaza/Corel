@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Video Studio — HTML Demo</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:16px;background:#0f172a;color:#e6eef8}
+    .panel{display:grid;grid-template-columns:320px 1fr;gap:12px}
+    .card{background:#0b1220;padding:12px;border-radius:8px;box-shadow:0 6px 18px rgba(2,6,23,.6)}
+    label{display:block;font-size:13px;margin-top:8px}
+    input[type=range]{width:100%}
+    canvas{background:#000;border-radius:6px;max-width:100%;}
+    .row{display:flex;gap:8px;align-items:center}
+    button{padding:8px 10px;border-radius:6px;border:0;background:#2563eb;color:white;cursor:pointer}
+    .muted{color:#9aa9bf;font-size:13px}
+    select,input[type=number]{width:100%}
+    .keyframes{max-height:200px;overflow:auto;border:1px solid #132033;padding:6px;margin-top:8px}
+  </style>
+</head>
+<body>
+  <h1>Video Studio — HTML example</h1>
+  <p class="muted">Upload a video and/or audio, tweak effects, add keyframes, then render. This demo implements many effects with canvas + MediaRecorder. Some advanced effects (true pitch shifting, high-quality swirl) are approximations.</p>
+  <div class="panel">
+    <div class="card">
+      <label>Video file
+        <input id="videoFile" type="file" accept="video/*">
+      </label>
+      <label>Audio file (optional — will replace video's audio)
+        <input id="audioFile" type="file" accept="audio/*">
+      </label>
+
+      <hr>
+      <strong>Playback & transforms</strong>
+      <label>Speed: <span id="speedVal">1</span>
+        <input id="speed" type="range" min="1" max="10" step="0.01" value="1">
+      </label>
+      <label>Rotate: <span id="rotateVal">0</span>°
+        <input id="rotate" type="range" min="-360" max="360" step="1" value="0">
+      </label>
+
+      <label>Mirror
+        <input id="mirror" type="checkbox"> enable
+      </label>
+      <label>Mirror angle: <span id="mirrorAngleVal">0</span>°
+        <input id="mirrorAngle" type="range" min="-180" max="180" step="1" value="0">
+      </label>
+
+      <hr>
+      <strong>Effects (approximations)</strong>
+      <label>Hue shift (degrees): <span id="hueVal">0</span>
+        <input id="hue" type="range" min="-360" max="360" step="1" value="0">
+      </label>
+      <label>Saturation (%): <span id="satVal">100</span>
+        <input id="saturation" type="range" min="-100" max="100" step="1" value="0">
+      </label>
+
+      <label>Swirl (approx): <span id="swirlVal">0</span>
+        <input id="swirl" type="range" min="-10" max="10" step="0.1" value="0">
+      </label>
+      <label>Wave horizontal amplitude (0 - 6.284): <span id="waveHVal">0</span>
+        <input id="waveH" type="range" min="0" max="6.283" step="0.01" value="0">
+      </label>
+      <label>Wave vertical amplitude (0 - 6.284): <span id="waveVVal">0</span>
+        <input id="waveV" type="range" min="0" max="6.283" step="0.01" value="0">
+      </label>
+
+      <label>Kaleidoscope angle (deg): <span id="kaleidoVal">0</span>
+        <input id="kaleido" type="range" min="-9999" max="9999" step="1" value="0">
+      </label>
+      <label>Slides (copies): <span id="slidesVal">0</span>
+        <input id="slides" type="range" min="0" max="10" step="1" value="0">
+      </label>
+
+      <hr>
+      <strong>Crop & text</strong>
+      <label>Crop width (0 - 1928):
+        <input id="cropW" type="number" min="0" max="1928" value="0">
+      </label>
+      <label>Crop height (0 - 1080):
+        <input id="cropH" type="number" min="0" max="1080" value="0">
+      </label>
+
+      <label>Title text
+        <input id="titleText" type="text" placeholder="Title...">
+      </label>
+      <label>Font
+        <select id="font">
+          <option>Roboto</option>
+          <option>Roboto Mono</option>
+          <option>Times New Roman</option>
+          <option>Archivo Black</option>
+        </select>
+      </label>
+      <label>Bold <input id="bold" type="checkbox"></label>
+      <label>Italic <input id="italic" type="checkbox"></label>
+      <label>Underline <input id="underline" type="checkbox"></label>
+      <label>Size (px) <input id="titleSize" type="number" min="0" max="10000" value="48"></label>
+      <label>Position X <input id="titleX" type="number" value="30"></label>
+      <label>Position Y <input id="titleY" type="number" value="60"></label>
+      <label>Title rotate: <span id="titleRotateVal">0</span>°
+        <input id="titleRotate" type="range" min="-360" max="360" step="1" value="0">
+      </label>
+
+      <hr>
+      <strong>Audio</strong>
+      <label>Pitch (semitones) -24..24 (approx via playbackRate): <span id="pitchVal">0</span>
+        <input id="pitch" type="range" min="-24" max="24" step="1" value="0">
+      </label>
+
+      <hr>
+      <div class="row"><button id="addKey">Add keyframe</button><button id="clearKey">Clear keyframes</button></div>
+      <div class="keyframes" id="kfList"></div>
+      <div style="margin-top:8px" class="row"><button id="previewBtn">Preview</button><button id="renderBtn">Render (export)</button></div>
+      <p class="muted">Notes: pitch changing is approximate (affects speed). Some effects are computationally heavy — use low resolution for faster renders.</p>
+    </div>
+
+    <div>
+      <div class="card">
+        <canvas id="canvas" width="1280" height="720"></canvas>
+        <div style="margin-top:8px" class="row">
+          <button id="downloadBtn" disabled>Download last export</button>
+          <a id="downloadLink" style="display:none"></a>
+        </div>
+      </div>
+
+      <div style="margin-top:12px" class="card">
+        <strong>Controls</strong>
+        <div class="row" style="margin-top:8px">
+          <button id="playBtn">Play</button>
+          <button id="pauseBtn">Pause</button>
+        </div>
+        <p class="muted">You can preview in real-time. To export, press Render — the canvas plus audio will be recorded.</p>
+      </div>
+    </div>
+  </div>
+
+  <video id="hiddenVideo" playsinline style="display:none"></video>
+  <audio id="hiddenAudio" style="display:none"></audio>
+
+<script>
+// Helper: DOM
+const $ = id => document.getElementById(id);
+const canvas = $('canvas');
+const ctx = canvas.getContext('2d');
+const videoEl = $('hiddenVideo');
+const audioEl = $('hiddenAudio');
+
+let state = { keyframes: [] };
+let currentParams = {};
+
+function readControls(){
+  const p = {
+    speed: +$('speed').value,
+    rotate: +$('rotate').value * Math.PI/180,
+    mirror: $('mirror').checked,
+    mirrorAngle: +$('mirrorAngle').value * Math.PI/180,
+    hue: +$('hue').value,
+    saturation: +$('saturation').value,
+    swirl: +$('swirl').value,
+    waveH: +$('waveH').value,
+    waveV: +$('waveV').value,
+    kaleido: +$('kaleido').value * Math.PI/180,
+    slides: +$('slides').value,
+    cropW: +$('cropW').value || 0,
+    cropH: +$('cropH').value || 0,
+    titleText: $('titleText').value,
+    font: $('font').value,
+    bold: $('bold').checked,
+    italic: $('italic').checked,
+    underline: $('underline').checked,
+    titleSize: +$('titleSize').value,
+    titleX: +$('titleX').value,
+    titleY: +$('titleY').value,
+    titleRotate: +$('titleRotate').value * Math.PI/180,
+    pitch: +$('pitch').value
+  };
+  currentParams = p;
+  return p;
+}
+
+function updateUI(){
+  $('speedVal').textContent = $('speed').value;
+  $('rotateVal').textContent = $('rotate').value;
+  $('hueVal').textContent = $('hue').value;
+  $('satVal').textContent = (100 + +$('saturation').value).toFixed(0);
+  $('swirlVal').textContent = $('swirl').value;
+  $('waveHVal').textContent = Number($('waveH').value).toFixed(2);
+  $('waveVVal').textContent = Number($('waveV').value).toFixed(2);
+  $('kaleidoVal').textContent = $('kaleido').value;
+  $('slidesVal').textContent = $('slides').value;
+  $('mirrorAngleVal').textContent = $('mirrorAngle').value;
+  $('titleRotateVal').textContent = $('titleRotate').value;
+  $('pitchVal').textContent = $('pitch').value;
+}
+
+[ 'speed','rotate','hue','saturation','swirl','waveH','waveV','kaleido','slides','mirrorAngle','titleRotate','pitch' ].forEach(id=>{
+  $(id).addEventListener('input',()=>{ updateUI(); readControls(); });
+});
+
+// File loading
+$('videoFile').addEventListener('change', async e=>{
+  const f = e.target.files[0];
+  if(!f) return;
+  const url = URL.createObjectURL(f);
+  videoEl.src = url; videoEl.load();
+  await videoEl.play().catch(()=>{});
+  videoEl.pause();
+});
+$('audioFile').addEventListener('change', e=>{
+  const f = e.target.files[0];
+  if(!f) return;
+  const url = URL.createObjectURL(f);
+  audioEl.src = url; audioEl.load();
+});
+
+// Draw loop
+let rafId=null;
+function drawFrame(){
+  if(videoEl.readyState >= 2){
+    const p = readControls();
+    // basic crop
+    const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+    const cw = p.cropW || vw, ch = p.cropH || vh;
+    canvas.width = cw;
+    canvas.height = ch;
+    ctx.save();
+    // filters: hue & saturation
+    ctx.filter = `hue-rotate(${p.hue}deg) saturate(${100 + p.saturation}%)`;
+
+    // apply transform
+    ctx.translate(cw/2, ch/2);
+    ctx.rotate(p.rotate + p.titleRotate);
+    if(p.mirror){ ctx.scale(-1,1); }
+    // draw slides (kaleidoscope-ish) by drawing repeated rotated copies
+    const slides = Math.max(0,p.slides);
+    if(slides>0){
+      for(let i=0;i<slides;i++){
+        ctx.save();
+        const a = p.kaleido + (i*(2*Math.PI/slides));
+        ctx.rotate(a);
+        ctx.drawImage(videoEl, -vw/2, -vh/2, vw, vh);
+        ctx.restore();
+      }
+    } else {
+      ctx.drawImage(videoEl, -vw/2, -vh/2, vw, vh);
+    }
+
+    // simple wave / swirl approximation by drawing imageData displacement when amplitude > 0
+    if(p.waveH>0 || p.waveV>0 || Math.abs(p.swirl)>0){
+      try{
+        const img = ctx.getImageData(0,0,canvas.width,canvas.height);
+        const out = ctx.createImageData(img);
+        const t = performance.now()/1000;
+        for(let y=0;y<canvas.height;y++){
+          for(let x=0;x<canvas.width;x++){
+            const nx = Math.floor(x + Math.sin((y/20) + t*p.speed) * (p.waveH*6));
+            const ny = Math.floor(y + Math.cos((x/20) + t*p.speed) * (p.waveV*6));
+            const sx = Math.min(canvas.width-1,Math.max(0,nx));
+            const sy = Math.min(canvas.height-1,Math.max(0,ny));
+            const si = (sy*canvas.width + sx)*4;
+            const di = (y*canvas.width + x)*4;
+            out.data[di]=img.data[si]; out.data[di+1]=img.data[si+1]; out.data[di+2]=img.data[si+2]; out.data[di+3]=img.data[si+3];
+          }
+        }
+        ctx.putImageData(out,0,0);
+      }catch(e){ /* large frames can throw on mobile */ }
+    }
+
+    // title overlay
+    if(p.titleText){
+      ctx.restore(); // go back to default transforms
+      ctx.save();
+      ctx.font = `${p.bold? '700':'400'} ${p.italic? 'italic':''} ${p.titleSize}px ${p.font}`;
+      ctx.textBaseline = 'top';
+      ctx.translate(p.titleX, p.titleY);
+      ctx.rotate(p.titleRotate);
+      ctx.fillStyle = 'white';
+      ctx.fillText(p.titleText,0,0);
+      if(p.underline){
+        const w = ctx.measureText(p.titleText).width;
+        ctx.fillRect(0, p.titleSize+4, w, Math.max(2, p.titleSize/20));
+      }
+      ctx.restore();
+    } else {
+      ctx.restore();
+    }
+  }
+  rafId = requestAnimationFrame(drawFrame);
+}
+
+// Playback controls
+$('playBtn').addEventListener('click', async ()=>{
+  if(videoEl.src) try{ await videoEl.play(); }catch(e){}
+  if(audioEl.src){ try{ await audioEl.play(); }catch(e){} }
+  if(!rafId) drawFrame();
+});
+$('pauseBtn').addEventListener('click', ()=>{ videoEl.pause(); audioEl.pause(); if(rafId){ cancelAnimationFrame(rafId); rafId=null } });
+
+// Keyframes
+$('addKey').addEventListener('click', ()=>{
+  const p = readControls();
+  const t = videoEl.currentTime || 0;
+  const k = {time:t, params:p};
+  state.keyframes.push(k);
+  renderKeyframeList();
+});
+$('clearKey').addEventListener('click', ()=>{ state.keyframes=[]; renderKeyframeList(); });
+
+function renderKeyframeList(){
+  const el = $('kfList'); el.innerHTML='';
+  state.keyframes.forEach((k,i)=>{
+    const d = document.createElement('div');
+    d.textContent = `#${i} @ ${k.time.toFixed(2)}s - ${k.params.titleText || ''}`;
+    d.style.padding='6px'; d.style.borderBottom='1px solid #0b1a2a';
+    el.appendChild(d);
+  });
+}
+
+// Render/export using MediaRecorder capturing canvas stream + audio track
+let lastBlobUrl = null;
+$('renderBtn').addEventListener('click', async ()=>{
+  if(!videoEl.src){ alert('Please load a video file first'); return; }
+  // ensure video paused for frame-accurate draw
+  videoEl.pause();
+  const duration = videoEl.duration || 10;
+  const fps = 25;
+  const stream = canvas.captureStream(fps);
+  // if user provided audio file, use its MediaElementAudioSource into a destination and capture
+  let finalStream = stream;
+  if(audioEl.src){
+    // combine audio element into stream
+    const audioStream = audioEl.captureStream ? audioEl.captureStream() : null;
+    if(audioStream){
+      audioStream.getAudioTracks().forEach(t => finalStream.addTrack(t));
+    }
+  } else {
+    //
+    try{
+      const vs = videoEl.captureStream ? videoEl.captureStream() : null;
+      if(vs) vs.getAudioTracks().forEach(t=> finalStream.addTrack(t));
+    }catch(e){}
+  }
+
+  const rec = new MediaRecorder(finalStream, {mimeType: 'video/webm;codecs=vp8,opus'});
+  const chunks = [];
+  rec.ondataavailable = ev => { if(ev.data && ev.data.size) chunks.push(ev.data); };
+  rec.onstop = ()=>{
+    const blob = new Blob(chunks, {type: 'video/webm'});
+    if(lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+    lastBlobUrl = URL.createObjectURL(blob);
+    $('downloadBtn').disabled = false;
+    $('downloadLink').href = lastBlobUrl; $('downloadLink').download='export.webm';
+    $('downloadLink').style.display='inline';
+    $('downloadLink').textContent='Download export';
+  };
+
+  rec.start();
+  / Play
+  videoEl.currentTime = 0; videoEl.playbackRate = $('speed').value;
+  if(audioEl.src){ audioEl.currentTime = 0; audioEl.playbackRate = $('speed').value; audioEl.play(); }
+  videoEl.play();
+
+  // Pause
+  setTimeout(()=>{ rec.stop(); videoEl.pause(); if(audioEl.src) audioEl.pause(); }, (duration / $('speed').value) * 1000 + 250);
+
+  // Draw Loop Playback
+  if(!rafId) drawFrame();
+});
+
+// Download button
+$('downloadBtn').addEventListener('click', ()=>{ if(lastBlobUrl){ const a = document.createElement('a'); a.href=lastBlobUrl; a.download='export.webm'; a.click(); } });
+
+updateUI();
+
+</script>
+</body>
+</html>
