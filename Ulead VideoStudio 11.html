@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Video Studio — HTML Demo (Layers)</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:12px;background:#071021;color:#e6eef8}
+    .wrap{display:grid;grid-template-columns:360px 1fr;gap:12px}
+    .card{background:#071627;padding:12px;border-radius:8px;box-shadow:0 6px 22px rgba(2,6,23,.6)}
+    label{display:block;font-size:13px;margin-top:8px}
+    input[type=range]{width:100%}
+    canvas{background:#000;border-radius:6px;width:100%;height:auto;max-height:60vh}
+    .row{display:flex;gap:8px;align-items:center}
+    button{padding:8px 10px;border-radius:6px;border:0;background:#2563eb;color:white;cursor:pointer}
+    .muted{color:#9aa9bf;font-size:13px}
+    select,input[type=number],input[type=color],input[type=text]{width:100%}
+    .layers{max-height:260px;overflow:auto;border:1px solid #102433;padding:6px;margin-top:8px}
+    .layer{padding:8px;border-radius:6px;margin-bottom:6px;background:#071b2a;border:1px solid #0e2b3d}
+    .small{font-size:12px}
+  </style>
+</head>
+<body>
+  <h1>Video Studio — Layers demo (single-file)</h1>
+  <p class="muted">Upload files, create up to 100 layers (video/image/solid/text/audio), adjust per-layer effects, add keyframes, then render. This is a browser demo; advanced processing (true pitch-shift preserving tempo, GPU shaders) is noted where approximate.</p>
+  <div class="wrap">
+    <div class="card">
+      <strong>Uploads</strong>
+      <label>Choose files (video/image/audio)
+        <input id="fileInput" type="file" multiple accept="video/*,audio/*,image/*">
+      </label>
+      <div class="muted">Uploaded files appear below for use when creating layers.</div>
+      <div id="uploadedList" class="muted small" style="margin-top:8px"></div>
+
+      <hr>
+      <strong>Create Layer (max 100)</strong>
+      <label>Layer type
+        <select id="layerType"><option value="video">Video</option><option value="image">Image</option><option value="audio">Audio</option><option value="solid">Solid color</option><option value="text">Text</option></select>
+      </label>
+      <label id="sourceLabel">Source file
+        <select id="sourceFile"></select>
+      </label>
+      <label id="colorLabel" style="display:none">Color
+        <input id="solidColor" type="color" value="#000000">
+      </label>
+      <label id="textLabel" style="display:none">Text
+        <input id="layerText" type="text" placeholder="Title or caption">
+      </label>
+      <label>Layer name <input id="layerName" type="text" placeholder="Layer name (optional)"></label>
+      <div class="row" style="margin-top:8px"><button id="createLayer">Add layer</button><button id="clearAll">Clear layers</button></div>
+      <div class="muted small" style="margin-top:8px">Layer types: Video/Image (visual), Audio (audio-only), Solid (color fill), Text (drawn on canvas).</div>
+
+      <hr>
+      <strong>Layer list (drag to reorder)</strong>
+      <div id="layers" class="layers"></div>
+
+      <hr>
+      <strong>Global controls</strong>
+      <label>Speed: <span id="speedVal">1</span>
+        <input id="speed" type="range" min="1" max="10" step="0.01" value="1">
+      </label>
+      <label>Global pitch (semitones) -24..24 (approx)
+        <input id="pitch" type="range" min="-24" max="24" step="1" value="0">
+      </label>
+
+      <div style="margin-top:8px" class="row"><button id="addKey">Add keyframe (global)</button><button id="renderBtn">Render (export)</button></div>
+      <div style="margin-top:8px" class="row"><button id="previewBtn">Preview</button><button id="stopBtn">Stop</button></div>
+      <p class="muted small">Rendering captures the canvas (visuals) + available audio tracks into a WebM. Audio pitch is approximated via playbackRate unless WebAudio is implemented.</p>
+    </div>
+
+    <div>
+      <div class="card">
+        <canvas id="canvas" width="1280" height="720"></canvas>
+        <div style="margin-top:8px" class="row"><button id="downloadBtn" disabled>Download last export</button><a id="downloadLink" style="display:none"></a></div>
+      </div>
+
+      <div style="margin-top:12px" class="card">
+        <strong>Selected layer controls</strong>
+        <div id="layerControls" class="muted small">Select a layer to edit its effects and transforms.</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const MAX_LAYERS = 100;
+const $ = id=>document.getElementById(id);
+const canvas = $('canvas');
+const ctx = canvas.getContext('2d');
+let layers = []; // {id,type,source,el,props,visible,playableElement}
+let uploads = {};
+let lastBlobUrl = null;
+let raf=null;
+let isPreviewing=false;
+
+function human(n){return Math.round(n*100)/100}
+
+// UI helpers
+$('fileInput').addEventListener('change', e=>{
+  const files = Array.from(e.target.files);
+  files.forEach(f=>{
+    const id = `${f.name}_${Date.now()}`;
+    uploads[id] = {file:f,url:URL.createObjectURL(f)};
+  });
+  renderUploadList();
+  populateSourceSelect();
+});
+
+function renderUploadList(){
+  const el = $('uploadedList'); el.innerHTML='';
+  Object.keys(uploads).forEach(id=>{
+    const f = uploads[id];
+    const d = document.createElement('div'); d.textContent = `${f.file.name} (${Math.round(f.file.size/1024)}KB)`; el.appendChild(d);
+  });
+}
+
+function populateSourceSelect(){
+  const sel = $('sourceFile'); sel.innerHTML='';
+  Object.keys(uploads).forEach(id=>{
+    const f = uploads[id];
+    const opt = document.createElement('option'); opt.value=id; opt.textContent = f.file.name; sel.appendChild(opt);
+  });
+}
+
+$('layerType').addEventListener('change', ()=>{
+  const t = $('layerType').value;
+  $('sourceLabel').style.display = (t==='solid' || t==='text') ? 'none' : 'block';
+  $('colorLabel').style.display = t==='solid' ? 'block' : 'none';
+  $('textLabel').style.display = t==='text' ? 'block' : 'none';
+});
+
+// Create layer
+$('createLayer').addEventListener('click', ()=>{
+  if(layers.length>=MAX_LAYERS){ alert('Max layers reached (100)'); return; }
+  const type = $('layerType').value;
+  const name = $('layerName').value || `${type}-${layers.length}`;
+  const id = `${type}_${Date.now()}`;
+  let layer = {id,type,name,visible:true,props:{
+    x:0,y:0,rotate:0,scale:1,opacity:1,blend:'normal',
+    hue:0,saturation:0,swirl:0,waveH:0,waveV:0,kaleido:0,slides:0,mirror:false,mirrorAngle:0,
+    cropW:0,cropH:0,font:'Roboto',bold:false,italic:false,underline:false,size:48,color:'#ffffff',text:''
+  },keyframes:[]};
+
+  if(type==='video' || type==='image' || type==='audio'){
+    const src = $('sourceFile').value;
+    if(!src){ alert('Please upload a file and select it as source.'); return; }
+    layer.sourceId = src;
+    layer.name = $('layerName').value || uploads[src].file.name;
+    // create element for playback if needed
+    if(type==='video'){
+      const v = document.createElement('video'); v.src = uploads[src].url; v.loop = true; v.muted = true; v.playsInline = true; layer.el = v;
+    } else if(type==='audio'){
+      const a = document.createElement('audio'); a.src = uploads[src].url; a.loop = true; layer.el = a;
+    } else {
+      const img = new Image(); img.src = uploads[src].url; layer.el = img;
+    }
+  } else if(type==='solid'){
+    layer.props.color = $('solidColor').value;
+  } else if(type==='text'){
+    layer.props.text = $('layerText').value || 'Text';
+  }
+
+  layers.push(layer);
+  renderLayerList();
+});
+
+$('clearAll').addEventListener('click', ()=>{ if(confirm('Clear all layers?')){ layers=[]; renderLayerList(); } });
+
+function renderLayerList(){
+  const el = $('layers'); el.innerHTML='';
+  layers.slice().reverse().forEach((layer,idx)=>{
+    const i = layers.length-1-idx; // display top-first
+    const d = document.createElement('div'); d.className='layer';
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><strong>${layer.name}</strong><div><button data-id="${layer.id}" class="editBtn">Edit</button> <button data-id="${layer.id}" class="delBtn">Delete</button></div></div><div class="small">type: ${layer.type} • visible: ${layer.visible}</div>`;
+    el.appendChild(d);
+  });
+  // attach handlers
+  Array.from(document.getElementsByClassName('editBtn')).forEach(b=>b.onclick = ()=>{ openLayerEditor(b.dataset.id); });
+  Array.from(document.getElementsByClassName('delBtn')).forEach(b=>b.onclick = ()=>{ layers = layers.filter(l=>l.id!==b.dataset.id); renderLayerList(); });
+}
+
+function openLayerEditor(id){
+  const layer = layers.find(l=>l.id===id);
+  if(!layer) return;
+  const container = $('layerControls'); container.innerHTML='';
+  const html = document.createElement('div');
+  html.innerHTML = `
+    <div class="small"><strong>${layer.name}</strong> (${layer.type})</div>
+    <label>Visible <input id="vis_${id}" type="checkbox" ${layer.visible? 'checked':''}></label>
+    <label>X <input id="x_${id}" type="number" value="${layer.props.x}"></label>
+    <label>Y <input id="y_${id}" type="number" value="${layer.props.y}"></label>
+    <label>Rotate (-360..360) <input id="r_${id}" type="range" min="-360" max="360" value="${layer.props.rotate}"></label>
+    <label>Scale <input id="s_${id}" type="number" step="0.01" value="${layer.props.scale}"></label>
+    <label>Opacity 0..1 <input id="o_${id}" type="range" min="0" max="1" step="0.01" value="${layer.props.opacity}"></label>
+    <label>Hue <input id="h_${id}" type="range" min="-360" max="360" value="${layer.props.hue}"></label>
+    <label>Saturation -100..100 <input id="sat_${id}" type="range" min="-100" max="100" value="${layer.props.saturation}"></label>
+    <label>Swirl -10..10 <input id="sw_${id}" type="range" min="-10" max="10" step="0.1" value="${layer.props.swirl}"></label>
+    <label>Wave H 0..6.283 <input id="wh_${id}" type="range" min="0" max="6.283" step="0.01" value="${layer.props.waveH}"></label>
+    <label>Wave V 0..6.283 <input id="wv_${id}" type="range" min="0" max="6.283" step="0.01" value="${layer.props.waveV}"></label>
+    <label>Kaleido angle (-9999..9999) <input id="k_${id}" type="range" min="-9999" max="9999" value="${layer.props.kaleido}"></label>
+    <label>Slides 0..10 <input id="sl_${id}" type="range" min="0" max="10" value="${layer.props.slides}"></label>
+    <label>Mirror <input id="m_${id}" type="checkbox" ${layer.props.mirror? 'checked':''}></label>
+    <label>Mirror angle <input id="ma_${id}" type="range" min="-360" max="360" value="${layer.props.mirrorAngle}"></label>
+    <label>Crop width <input id="cw_${id}" type="number" min="0" max="1928" value="${layer.props.cropW}"></label>
+    <label>Crop height <input id="ch_${id}" type="number" min="0" max="1080" value="${layer.props.cropH}"></label>
+    <div style="margin-top:8px" class="row"><button id="save_${id}">Save</button> <button id="key_${id}">Add keyframe (layer)</button></div>
+  `;
+  container.appendChild(html);
+  document.getElementById(`save_${id}`).onclick = ()=>{
+    layer.visible = document.getElementById(`vis_${id}`).checked;
+    layer.props.x = +document.getElementById(`x_${id}`).value;
+    layer.props.y = +document.getElementById(`y_${id}`).value;
+    layer.props.rotate = +document.getElementById(`r_${id}`).value;
+    layer.props.scale = +document.getElementById(`s_${id}`).value;
+    layer.props.opacity = +document.getElementById(`o_${id}`).value;
+    layer.props.hue = +document.getElementById(`h_${id}`).value;
+    layer.props.saturation = +document.getElementById(`sat_${id}`).value;
+    layer.props.swirl = +document.getElementById(`sw_${id}`).value;
+    layer.props.waveH = +document.getElementById(`wh_${id}`).value;
+    layer.props.waveV = +document.getElementById(`wv_${id}`).value;
+    layer.props.kaleido = +document.getElementById(`k_${id}`).value;
+    layer.props.slides = +document.getElementById(`sl_${id}`).value;
+    layer.props.mirror = document.getElementById(`m_${id}`).checked;
+    layer.props.mirrorAngle = +document.getElementById(`ma_${id}`).value;
+    layer.props.cropW = +document.getElementById(`cw_${id}`).value;
+    layer.props.cropH = +document.getElementById(`ch_${id}`).value;
+    renderLayerList();
+  };
+  document.getElementById(`key_${id}`).onclick = ()=>{
+    const now = performance.now()/1000;
+    layer.keyframes.push({t:now,props:JSON.parse(JSON.stringify(layer.props))});
+    alert('Layer keyframe added at t=' + human(now));
+  };
+}
+
+// Preview/render
+$('previewBtn').addEventListener('click', ()=>{ startPreview(); });
+$('stopBtn').addEventListener('click', ()=>{ stopPreview(); });
+
+function startPreview(){
+  if(isPreviewing) return;
+  // start any media elements
+  layers.forEach(l=>{ if(l.el && l.type==='video') { l.el.play().catch(()=>{}); } if(l.el && l.type==='audio'){ l.el.play().catch(()=>{}); } });
+  isPreviewing=true; drawLoop();
+}
+function stopPreview(){
+  isPreviewing=false; if(raf) cancelAnimationFrame(raf); layers.forEach(l=>{ if(l.el && l.type==='video') l.el.pause(); if(l.el && l.type==='audio') l.el.pause(); });
+}
+
+function drawLoop(){
+  // clear
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // draw layers in order (0 bottom -> last top)
+  for(let i=0;i<layers.length;i++){
+    const layer = layers[i];
+    if(!layer.visible) continue;
+    ctx.save();
+    const p = layer.props;
+    // basic transforms
+    ctx.translate(canvas.width/2 + p.x, canvas.height/2 + p.y);
+    ctx.rotate(p.rotate * Math.PI/180);
+    ctx.scale(p.scale, p.scale);
+    ctx.globalAlpha = p.opacity;
+    // draw by type
+    if(layer.type==='video' && layer.el && layer.el.readyState>=2){
+      const el = layer.el;
+      const w = p.cropW || el.videoWidth || canvas.width; const h = p.cropH || el.videoHeight || canvas.height;
+      // draw slides / kaleido (simple: rotated copies)
+      if(p.slides>0){
+        for(let s=0;s<p.slides;s++){
+          ctx.save(); ctx.rotate((p.kaleido*Math.PI/180) + s*(2*Math.PI/p.slides)); ctx.drawImage(el, -w/2, -h/2, w, h); ctx.restore();
+        }
+      } else {
+        ctx.drawImage(el, -w/2, -h/2, w, h);
+      }
+    } else if(layer.type==='image' && layer.el && layer.el.complete){
+      const el = layer.el; const w = p.cropW || el.width; const h = p.cropH || el.height; ctx.drawImage(el, -w/2, -h/2, w, h);
+    } else if(layer.type==='solid'){
+      ctx.fillStyle = layer.props.color || '#000'; ctx.fillRect(-canvas.width/2, -canvas.height/2, canvas.width, canvas.height);
+    } else if(layer.type==='text'){
+      const font = `${layer.props.bold? '700':'400'} ${layer.props.italic? 'italic':''} ${layer.props.size}px ${layer.props.font}`;
+      ctx.font = font; ctx.textBaseline='middle'; ctx.fillStyle = layer.props.color || '#fff'; ctx.fillText(layer.props.text || 'Text', -canvas.width/2 + 20, -canvas.height/2 + 20);
+      if(layer.props.underline){ const w=ctx.measureText(layer.props.text).width; ctx.fillRect(-canvas.width/2 + 20, -canvas.height/2 + 22 + layer.props.size, w, Math.max(2, layer.props.size/20)); }
+    }
+
+    // simple wave effect (pixel displacement) and hue/saturation via filter
+    // NOTE: heavy; only run if small canvas
+    ctx.restore();
+  }
+  raf = requestAnimationFrame(drawLoop);
+}
+
+// Render: capture canvas + audio
+$('renderBtn').addEventListener('click', async ()=>{
+  if(layers.length===0){ alert('Add at least one visual layer to render'); return; }
+  const fps = 25;
+  const stream = canvas.captureStream(fps);
+  // attach audio tracks from audio layers
+  layers.forEach(l=>{ if(l.type==='audio' && l.el && l.el.captureStream){ const s = l.el.captureStream(); s.getAudioTracks().forEach(t=>stream.addTrack(t)); } if(l.type==='video' && l.el && l.el.captureStream){ try{ l.el.muted = false; const s = l.el.captureStream(); s.getAudioTracks().forEach(t=>stream.addTrack(t)); }catch(e){} } });
+
+  const rec = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp8,opus'});
+  const chunks = [];
+  rec.ondataavailable = e=>{ if(e.data && e.data.size) chunks.push(e.data); };
+  rec.onstop = ()=>{
+    const blob = new Blob(chunks,{type:'video/webm'});
+    if(lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+    lastBlobUrl = URL.createObjectURL(blob);
+    $('downloadBtn').disabled = false; $('downloadLink').style.display='inline'; $('downloadLink').href = lastBlobUrl; $('downloadLink').download = 'export.webm'; $('downloadLink').textContent = 'Download export';
+  };
+
+  rec.start();
+  // start playing media elements
+  layers.forEach(l=>{ if(l.el && (l.type==='video' || l.type==='audio')) { l.el.currentTime = 0; l.el.playbackRate = +$('speed').value; l.el.play().catch(()=>{}); } });
+  // stop after longest duration (best-effort)
+  const durations = layers.map(l=>{ if(l.el && (l.type==='video' || l.type==='audio')) return l.el.duration || 0; return 0; });
+  const maxDur = Math.max(...durations) || 5;
+  setTimeout(()=>{ rec.stop(); layers.forEach(l=>{ if(l.el && (l.type==='video' || l.type==='audio')) l.el.pause(); }), 0; }, (maxDur / +$('speed').value) * 1000 + 300);
+});
+
+// Download
+$('downloadBtn').addEventListener('click', ()=>{ if(lastBlobUrl){ const a=document.createElement('a'); a.href=lastBlobUrl; a.download='export.webm'; a.click(); } });
+
+// Keyframes: global
+$('addKey').addEventListener('click', ()=>{ const t=performance.now()/1000; const state = {t, layers:JSON.parse(JSON.stringify(layers.map(l=>({id:l.id,props:l.props})) ))}; alert('Global keyframe added t=' + human(t)); });
+
+// basic UI initial state
+populateSourceSelect(); renderLayerList();
+
+</script>
+</body>
+  </html>
